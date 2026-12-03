@@ -479,3 +479,162 @@ final class DragLeavePolicyTests: XCTestCase {
         XCTAssertTrue(source[teardown.upperBound...].prefix(400).contains("dragLeaveWork?.cancel()"))
     }
 }
+
+/// The open island now and then stayed open after the pointer had gone: the
+/// hover event saying so never came, and the hover poll believed the old one
+/// (02.12.2026).
+final class OpenCardHoverTests: XCTestCase {
+    func testEveryCombinationOfTheHoverPoll() {
+        for flag in [false, true] {
+            for window in [false, true] {
+                for above in [false, true] {
+                    for footprint in [false, true] {
+                        let inside = OpenCardHover.stillInside(
+                            hoverFlag: flag, pointerInsideWindow: window, aboveCard: above, onBandFootprint: footprint)
+                        XCTAssertEqual(inside, (flag && window) || above || footprint,
+                                       "flag \(flag) window \(window) above \(above) footprint \(footprint)")
+                    }
+                }
+            }
+        }
+    }
+
+    func testAStaleHoverFlagHoldsNothingOutsideTheWindow() {
+        XCTAssertFalse(OpenCardHover.stillInside(
+            hoverFlag: true, pointerInsideWindow: false, aboveCard: false, onBandFootprint: false))
+    }
+
+    func testOnTheCardItStaysOpen() {
+        XCTAssertTrue(OpenCardHover.stillInside(
+            hoverFlag: true, pointerInsideWindow: true, aboveCard: false, onBandFootprint: false))
+    }
+
+    /// Beside or below the card, inside the window: the pointer has left.
+    func testBesideTheCardWithNoHoverIsOutside() {
+        XCTAssertFalse(OpenCardHover.stillInside(
+            hoverFlag: false, pointerInsideWindow: true, aboveCard: false, onBandFootprint: false))
+    }
+
+    func testAboveTheCardAndOnTheClosedIslandsPlaceCountWithoutTheFlag() {
+        XCTAssertTrue(OpenCardHover.stillInside(
+            hoverFlag: false, pointerInsideWindow: true, aboveCard: true, onBandFootprint: false))
+        XCTAssertTrue(OpenCardHover.stillInside(
+            hoverFlag: false, pointerInsideWindow: false, aboveCard: false, onBandFootprint: true))
+    }
+
+    /// The report itself: a 1512 x 982 screen, the island's 640 x 369 window
+    /// at the top, the pointer far below it, the hover flag still set.
+    func testTheReportedCaseCloses() {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let window = CGRect(x: 436, y: 617, width: 640, height: 369)
+        let pointer = CGPoint(x: 801, y: 356)
+        let band: CGFloat = 33
+        let insideWindow = OpenIslandNeck.windowContains(
+            pointer, windowFrame: window, screenFrame: screen, bandHeight: band,
+            neckOuterWidth: OpenIslandNeck.outerWidth(closedNotchWidth: 185))
+        let above = IslandCard.isAboveCard(pointer, screenFrame: screen, bandHeight: band)
+        XCTAssertFalse(insideWindow)
+        XCTAssertFalse(above)
+        XCTAssertFalse(OpenCardHover.stillInside(
+            hoverFlag: true, pointerInsideWindow: insideWindow, aboveCard: above, onBandFootprint: false))
+    }
+
+    func testOnlyAHoldThatEndsAsksForARecheck() {
+        XCTAssertTrue(OpenCardHover.recheckWhenHoldEnds(wasHeld: true, isHeld: false))
+        XCTAssertFalse(OpenCardHover.recheckWhenHoldEnds(wasHeld: false, isHeld: true))
+        XCTAssertFalse(OpenCardHover.recheckWhenHoldEnds(wasHeld: true, isHeld: true))
+        XCTAssertFalse(OpenCardHover.recheckWhenHoldEnds(wasHeld: false, isHeld: false))
+    }
+
+    func testAfterAHoldThePointersPlaceDecides() {
+        XCTAssertEqual(OpenCardHover.afterRecheck(notchOpen: true, held: false, pointerInsideWindow: true), .keepOpen)
+        XCTAssertEqual(OpenCardHover.afterRecheck(notchOpen: true, held: false, pointerInsideWindow: false), .close)
+    }
+
+    func testAClosedIslandOrAnotherHoldIsLeftAlone() {
+        for inside in [false, true] {
+            XCTAssertEqual(OpenCardHover.afterRecheck(notchOpen: false, held: false, pointerInsideWindow: inside), .nothing)
+            XCTAssertEqual(OpenCardHover.afterRecheck(notchOpen: true, held: true, pointerInsideWindow: inside), .nothing)
+            XCTAssertEqual(OpenCardHover.afterRecheck(notchOpen: false, held: true, pointerInsideWindow: inside), .nothing)
+        }
+    }
+
+    /// A popover closes over a pointer at rest on the card: no hover event
+    /// comes, the recheck sets the flag, and the poll keeps the card open
+    /// until the pointer leaves the window.
+    func testAPointerAtRestOnTheCardKeepsItOpenAfterAHold() {
+        var hoverFlag = false
+        if OpenCardHover.afterRecheck(notchOpen: true, held: false, pointerInsideWindow: true) == .keepOpen {
+            hoverFlag = true
+        }
+        XCTAssertTrue(OpenCardHover.stillInside(
+            hoverFlag: hoverFlag, pointerInsideWindow: true, aboveCard: false, onBandFootprint: false))
+        XCTAssertFalse(OpenCardHover.stillInside(
+            hoverFlag: hoverFlag, pointerInsideWindow: false, aboveCard: false, onBandFootprint: false))
+    }
+
+    /// The margin of the island's window around the card is not the card: a
+    /// pointer at rest there after a hold is not taken for hovering.
+    func testTheCardZoneLeavesOutTheWindowsMargin() {
+        let window = CGRect(x: 436, y: 617, width: 640, height: 369)
+        let zone = OpenCardHover.cardZone(windowFrame: window, sideInset: 24, bottomPadding: 18)
+        XCTAssertEqual(zone, CGRect(x: 460, y: 635, width: 592, height: 351))
+        XCTAssertTrue(zone.contains(CGPoint(x: 756, y: 800)))
+        // Below the card, in the shadow's room; beside it, in the side inset.
+        XCTAssertFalse(zone.contains(CGPoint(x: 756, y: 625)))
+        XCTAssertFalse(zone.contains(CGPoint(x: 445, y: 800)))
+        XCTAssertFalse(zone.contains(CGPoint(x: 1065, y: 800)))
+    }
+
+    func testTheCardZoneNeverTurnsInsideOut() {
+        let window = CGRect(x: 0, y: 0, width: 40, height: 10)
+        let zone = OpenCardHover.cardZone(windowFrame: window, sideInset: 100, bottomPadding: 100)
+        XCTAssertGreaterThanOrEqual(zone.width, 0)
+        XCTAssertGreaterThanOrEqual(zone.height, 0)
+        XCTAssertEqual(
+            OpenCardHover.cardZone(windowFrame: window, sideInset: -5, bottomPadding: -5), window)
+    }
+
+    /// The view asks `OpenCardHover`, and every hold ending is rechecked.
+    func testTheViewGoesThroughThePolicy() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("DynamicIsland/ContentView.swift"), encoding: .utf8)
+        let poll = try XCTUnwrap(source.range(of: "private func startHiddenEdgeHoverPolling()"))
+        let pollEnd = try XCTUnwrap(source.range(of: "self.hiddenEdgeHoverPollingTask = nil", range: poll.upperBound..<source.endIndex))
+        let pollBody = source[poll.upperBound..<pollEnd.lowerBound]
+        XCTAssertTrue(pollBody.contains("OpenCardHover.stillInside("))
+        XCTAssertTrue(pollBody.contains("pointerInsideWindow: self.isPointInsideNotchWindow()"))
+        // The hover flag alone no longer answers for the open card, and a
+        // flag found stale is dropped, not carried into the closed island.
+        XCTAssertFalse(pollBody.contains("stillInside = self.pointerOverIslandView\n"))
+        XCTAssertTrue(pollBody.contains("self.pointerOverIslandView = false"))
+
+        // Every hold ending is rechecked by one handler; the two that only
+        // battery and stats had are gone.
+        XCTAssertTrue(source.contains(".onChange(of: vm.isAutoCloseSuppressed || hasAnyActivePopovers())"))
+        XCTAssertTrue(source.contains("OpenCardHover.recheckWhenHoldEnds(wasHeld: wasHeld, isHeld: isHeld)"))
+        XCTAssertFalse(source.contains(".onChange(of: vm.isBatteryPopoverActive)"))
+        XCTAssertFalse(source.contains(".onChange(of: vm.isStatsPopoverActive)"))
+        for trigger in [".onChange(of: vm.shouldRecheckHover) { _, _ in",
+                        ".onReceive(NotificationCenter.default.publisher(for: .sharingDidFinish)) { _ in"] {
+            let start = try XCTUnwrap(source.range(of: trigger), trigger)
+            XCTAssertTrue(source[start.upperBound...].prefix(60).contains("recheckHoverAfterHold()"), trigger)
+        }
+
+        let recheck = try XCTUnwrap(source.range(of: "private func recheckHoverAfterHold()"))
+        let recheckBody = source[recheck.upperBound...].prefix(1400)
+        XCTAssertTrue(recheckBody.contains("OpenCardHover.afterRecheck("))
+        // The flag is set only for the card and only with the pointer on it.
+        let keep = try XCTUnwrap(recheckBody.range(of: "case .keepOpen:"))
+        let close = try XCTUnwrap(recheckBody.range(of: "case .close:"))
+        let keepBody = recheckBody[keep.upperBound..<close.lowerBound]
+        XCTAssertTrue(keepBody.contains("if showsOpenCard, isPointerOnOpenCardZone() {"))
+        XCTAssertTrue(keepBody.contains("pointerOverIslandView = true"))
+        XCTAssertFalse(recheckBody[close.upperBound...].contains("pointerOverIslandView = true"))
+
+        // A file dropped on the island is rechecked too.
+        let drop = try XCTUnwrap(source.range(of: "if vm.dropEvent {"))
+        XCTAssertTrue(source[drop.upperBound...].prefix(500).contains("recheckHoverAfterHold()"))
+    }
+}

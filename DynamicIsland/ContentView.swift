@@ -292,6 +292,9 @@ struct ContentView: View {
     /// The pointer is over the drawn island (SwiftUI hover), as opposed to
     /// only in its hit area's strip below it.
     @State private var pointerOverIslandView = false
+    /// The flag above was set for a pointer at rest after a hold
+    /// (`recheckHoverAfterHold`), not by a hover event.
+    @State private var hoverFlagAssumed = false
     @State private var stickyTerminalClickMonitor: Any?
     @State private var hiddenEdgeHoverPollingTask: Task<Void, Never>?
     @State private var isHoveringClosedMusicWaveformControl: Bool = false
@@ -948,6 +951,7 @@ struct ContentView: View {
                     .contentShape(resolvedHitShape)
                     .onHover { hovering in
                         pointerOverIslandView = hovering
+                        hoverFlagAssumed = false
                         handleHover(hovering)
                     }
                     .onTapGesture {
@@ -1039,43 +1043,19 @@ struct ContentView: View {
                     syncStickyTerminalOutsideClickMonitor()
                 }
             }
-            .onChange(of: vm.isBatteryPopoverActive) { _, newPopoverState in
-                runAfter(0.1) {
-                    if !newPopoverState && !isHovering && vm.notchState == .open && !shouldPreventAutoClose() {
-                        vm.close()
-                    }
-                }
-            }
-            .onChange(of: vm.isStatsPopoverActive) { _, newPopoverState in
-                runAfter(0.1) {
-                    if !newPopoverState && !isHovering && vm.notchState == .open && !shouldPreventAutoClose() {
-                        vm.close()
-                    }
+            .onChange(of: vm.isAutoCloseSuppressed || hasAnyActivePopovers()) { wasHeld, isHeld in
+                // Any popover, alert or picker that held the island open:
+                // the pointer may have left while it was up, and no hover
+                // event says so afterwards.
+                if OpenCardHover.recheckWhenHoldEnds(wasHeld: wasHeld, isHeld: isHeld) {
+                    recheckHoverAfterHold()
                 }
             }
             .onChange(of: vm.shouldRecheckHover) { _, _ in
-                // After a popover closes or a drag out ends. Where the pointer
-                // is now decides: hover events did not arrive during the drag,
-                // so `isHovering` may still say what it said before it.
-                runAfter(0.1) {
-                    guard vm.notchState == .open, !shouldPreventAutoClose() else { return }
-                    if isPointInsideNotchWindow() {
-                        if !isHovering {
-                            isHovering = true
-                            startHiddenEdgeHoverPolling()
-                        }
-                    } else {
-                        isHovering = false
-                        vm.close()
-                    }
-                }
+                recheckHoverAfterHold()
             }
             .onReceive(NotificationCenter.default.publisher(for: .sharingDidFinish)) { _ in
-                runAfter(0.1) {
-                    if vm.notchState == .open && !isHovering && !shouldPreventAutoClose() {
-                        vm.close()
-                    }
-                }
+                recheckHoverAfterHold()
             }
             .onChange(of: coordinator.sneakPeek.show) { _, sneakPeekShowing in
                 // When a sneak peek ends under the pointer, the pointer may
@@ -2755,6 +2735,9 @@ struct ContentView: View {
                     } else if !isTargeted {
                         if vm.dropEvent {
                             vm.dropEvent = false
+                            // The drag opened the island with no hover, so
+                            // nothing would close it once the pointer goes.
+                            recheckHoverAfterHold()
                             return
                         }
 
@@ -2792,6 +2775,56 @@ struct ContentView: View {
         }
         dragLeaveWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + DragLeavePolicy.grace, execute: work)
+    }
+
+    /// After a popover closes, a drag out ends or a file is dropped. Where the
+    /// pointer is now decides: hover events did not arrive meanwhile, so
+    /// `isHovering` may still say what it said before.
+    private func recheckHoverAfterHold() {
+        runAfter(0.1) {
+            switch OpenCardHover.afterRecheck(
+                notchOpen: vm.notchState == .open,
+                held: shouldPreventAutoClose(),
+                pointerInsideWindow: isPointInsideNotchWindow()
+            ) {
+            case .nothing:
+                break
+            case .keepOpen:
+                // A pointer at rest sends no hover event: without this the
+                // poll would take it for gone and close the card under it.
+                // Outside the window the flag holds nothing (`OpenCardHover`).
+                if showsOpenCard, isPointerOnOpenCardZone() {
+                    pointerOverIslandView = true
+                    hoverFlagAssumed = true
+                }
+                if !isHovering {
+                    isHovering = true
+                    startHiddenEdgeHoverPolling()
+                }
+            case .close:
+                isHovering = false
+                vm.close()
+            }
+        }
+    }
+
+    /// The pointer on the card itself, not on the clear margin of the
+    /// island's window around it (`OpenCardHover.cardZone`).
+    private func isPointerOnOpenCardZone(_ location: NSPoint = NSEvent.mouseLocation) -> Bool {
+        guard let appDelegate = AppDelegate.shared else { return false }
+        let windows: [NSWindow] = Defaults[.showOnAllDisplays]
+            ? Array(appDelegate.windows.values)
+            : [appDelegate.window].compactMap { $0 }
+        return windows.contains { window in
+            IslandHoverZone.contains(
+                OpenCardHover.cardZone(
+                    windowFrame: window.frame,
+                    sideInset: openCardSideInset,
+                    bottomPadding: notchBottomPadding
+                ),
+                location
+            )
+        }
     }
 
     // MARK: - Private Methods
@@ -2923,7 +2956,17 @@ struct ContentView: View {
         guard hiddenEdgeHoverPollingTask == nil else { return }
 
         hiddenEdgeHoverPollingTask = Task { @MainActor in
+            #if DEBUG
+            // Foundation's NSLog, not the app's wrapper: that one drops
+            // debug lines at the default log level, and a check build
+            // must show these whatever the level is.
+            var ticks = 0
+            Foundation.NSLog("[OpenCardHover] poll started")
+            #endif
             while !Task.isCancelled, self.isHovering, self.interactionsEnabled {
+                #if DEBUG
+                ticks += 1
+                #endif
                 if !self.shouldUseHiddenEdgeHoverPolling {
                     // Beside the neck no hover event comes: the pointer
                     // leaving the closed island's place is seen here.
@@ -2931,10 +2974,22 @@ struct ContentView: View {
                     let stillInside: Bool
                     if self.showsOpenCard {
                         // Not the whole window: beside or below the card the
-                        // pointer has left it.
-                        stillInside = self.pointerOverIslandView
-                            || self.isPointerAboveOpenCard()
-                            || self.isPointerOverOpenBandFootprint()
+                        // pointer has left it. Outside the window the hover
+                        // flag is stale: its exit event never came.
+                        stillInside = OpenCardHover.stillInside(
+                            hoverFlag: self.pointerOverIslandView,
+                            pointerInsideWindow: self.isPointInsideNotchWindow(),
+                            aboveCard: self.isPointerAboveOpenCard(),
+                            onBandFootprint: self.isPointerOverOpenBandFootprint()
+                        )
+                        if !stillInside, self.pointerOverIslandView {
+                            #if DEBUG
+                            Foundation.NSLog("[OpenCardHover] hover flag dropped outside the window, set by %@",
+                                  self.hoverFlagAssumed ? "the recheck" : "a hover event")
+                            #endif
+                            self.pointerOverIslandView = false
+                            self.hoverFlagAssumed = false
+                        }
                     } else if self.vm.notchState == .open {
                         stillInside = self.isPointInsideNotchWindow()
                     } else {
@@ -2952,6 +3007,9 @@ struct ContentView: View {
             }
 
             self.hiddenEdgeHoverPollingTask = nil
+            #if DEBUG
+            Foundation.NSLog("[OpenCardHover] poll ended after %ld ticks", ticks)
+            #endif
         }
     }
 

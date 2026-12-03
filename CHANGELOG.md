@@ -5,6 +5,13 @@ All notable changes to Luoto are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). For the history
 before the fork, see [Atoll's changelog](https://github.com/Ebullioscopic/Atoll/blob/dev/CHANGELOG.md).
 
+## [1.3.9] — 2026-12-03
+
+### Fixed
+- **The open island no longer stays open after the pointer has left.** Now and then macOS does not tell Luoto that the pointer left the island, for example while you pick an area for a screenshot with ⌘⇧4. The island then stayed open until you moved the pointer onto it and away again. Luoto now checks where the pointer really is and closes the island. While the screenshot selection itself is on screen the island may still wait; it closes when the selection ends.
+- The island also closes when a popover or dialog that held it open goes away and the pointer is no longer on it (the volume and output popovers, the type picker and confirmations in Clipboard), and after you drop a file on the Shelf and move away. Before, only the battery and stats popovers and the "…" menu were checked.
+- After sharing finishes, the island stays open if the pointer rests on it.
+
 ## [1.3.8] — 2026-11-10
 
 ### Fixed
