@@ -26,6 +26,9 @@ enum AntigravityPool: String, CaseIterable {
 
 struct NotchLLMUsageView: View {
     @ObservedObject private var manager = LLMUsageManager.shared
+    @EnvironmentObject private var vm: DynamicIslandViewModel
+    @State private var suppressionToken = UUID()
+    @State private var isSuppressing = false
     @State private var antigravityPool: AntigravityPool = .gemini
     // Observed, so hiding a provider from its card takes it off the row.
     @Default(.enableClaudeProvider) private var claudeOn
@@ -253,6 +256,15 @@ struct NotchLLMUsageView: View {
             }
         }
         .frame(height: 135)
+        // Scrolling the accounts is not the island's swipe up to close.
+        .onHover { updateSuppression(for: $0) }
+        .onDisappear { updateSuppression(for: false) }
+    }
+
+    private func updateSuppression(for hovering: Bool) {
+        guard hovering != isSuppressing else { return }
+        isSuppressing = hovering
+        vm.setScrollGestureSuppression(hovering, token: suppressionToken)
     }
 
     private func quotaRow(_ label: LocalizedStringKey, _ value: Int?, prominent: Bool = false) -> some View {

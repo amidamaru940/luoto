@@ -5,6 +5,11 @@ All notable changes to Luoto are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). For the history
 before the fork, see [Atoll's changelog](https://github.com/Ebullioscopic/Atoll/blob/dev/CHANGELOG.md).
 
+## [1.3.10] — 2026-12-08
+
+### Fixed
+- **Scrolling through screenshots no longer closes the island.** In the Clipboard tab, one fast swipe through the screenshot grid was taken for the swipe up that closes the island. The grid now keeps its scrolling to itself while the pointer is over it, as the other lists in the island already did. The same goes for the account list in the LLM Usage tab. A swipe up over the island's header or the filter row still closes it.
+
 ## [1.3.9] — 2026-12-03
 
 ### Fixed

@@ -34,6 +34,8 @@ struct ScreenshotBatchPanel: View {
     @Default(.screenshotThumbnailSize) private var thumbnailWidth
     @State private var dragToken = UUID()
     @State private var gridWidth: CGFloat = 0
+    @State private var suppressionToken = UUID()
+    @State private var isSuppressing = false
     /// Without access to the screenshot folder: only the temporary clipboard
     /// shots, the ones Luoto can show; the saved ones would be blank frames.
     var onlyClipboardShots = false
@@ -76,9 +78,20 @@ struct ScreenshotBatchPanel: View {
         .onChange(of: manager.selection) {
             if quickLook.isQuickLookOpen { quickLook.updateSelection(urls: manager.selectedURLs) }
         }
+        // Scrolling the shots is not the island's swipe up to close: a fast
+        // swipe through the grid used to close it (as the other tabs' lists
+        // already prevent).
+        .onHover { updateSuppression(for: $0) }
         .onDisappear {
             vm.setAutoCloseSuppression(false, token: dragToken)
+            updateSuppression(for: false)
         }
+    }
+
+    private func updateSuppression(for hovering: Bool) {
+        guard hovering != isSuppressing else { return }
+        isSuppressing = hovering
+        vm.setScrollGestureSuppression(hovering, token: suppressionToken)
     }
 
     // MARK: Grid

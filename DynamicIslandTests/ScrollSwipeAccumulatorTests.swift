@@ -105,4 +105,12 @@ final class ScrollSwipeAccumulatorTests: XCTestCase {
         // A pull down drifting sideways still opens the island.
         XCTAssertGreaterThan(gesture(&pull, Array(repeating: (6, 12), count: 25)), skipAt)
     }
+
+    /// Why a list inside the island must turn the close swipe off: one fast
+    /// swipe down through its content adds up past the close threshold
+    /// (the screenshot grid, 08.12.2026).
+    func testOneFastScrollThroughAListAddsUpToTheCloseSwipe() {
+        var close = ScrollSwipeAccumulator(direction: .up, threshold: 4)
+        XCTAssertGreaterThan(gesture(&close, Array(repeating: (0, -15), count: 20)), skipAt)
+    }
 }

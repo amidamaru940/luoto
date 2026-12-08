@@ -722,3 +722,79 @@ final class ScreenshotPasteTests: XCTestCase {
         XCTAssertEqual(closed, 0, "the island stays open to say so")
     }
 }
+
+/// A fast swipe through the screenshot grid closed the open island: the
+/// island's swipe up to close took the scrolling for itself (08.12.2026).
+/// Every list that scrolls inside the island turns that swipe off while the
+/// pointer is over it.
+final class IslandScrollListTests: XCTestCase {
+    private func source(_ path: String) throws -> String {
+        try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(path), encoding: .utf8)
+    }
+
+    /// Folders whose views are shown inside the open island.
+    private let islandFolders = ["Notch", "Clipboard", "Screenshots", "Timer"]
+
+    /// Files there with a list that are not inside the island, each with why.
+    private let notInTheIsland: [String: String] = [
+        "DynamicIsland/components/Clipboard/ClipboardPanel.swift": "a window of its own (panel display mode)",
+        "DynamicIsland/components/Clipboard/ClipboardPopover.swift": "a popover window of its own",
+        "DynamicIsland/components/Notch/NotchTimerView.swift": "its preset List is not shown anywhere",
+    ]
+
+    /// Every file in the island's folders with a list that scrolls up and
+    /// down turns the close swipe off; a new one breaks this test until it
+    /// does, or is listed above with a reason.
+    func testEveryScrollingListInTheIslandTurnsTheCloseSwipeOff() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let list = try NSRegularExpression(pattern: #"ScrollView\s*\(\s*\.vertical|ScrollView\s*\{|(?<![A-Za-z])List\s*[\({]"#)
+        var checked = 0
+        for folder in islandFolders {
+            let dir = root.appendingPathComponent("DynamicIsland/components/\(folder)")
+            for name in try FileManager.default.contentsOfDirectory(atPath: dir.path) where name.hasSuffix(".swift") {
+                let path = "DynamicIsland/components/\(folder)/\(name)"
+                let text = try source(path)
+                guard list.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil else { continue }
+                checked += 1
+                if notInTheIsland[path] != nil { continue }
+                XCTAssertTrue(text.contains("vm.setScrollGestureSuppression("), "\(path) scrolls inside the island")
+            }
+        }
+        // The known lists: Clipboard, Now, Notes, LLM Usage, the shots grid.
+        XCTAssertGreaterThanOrEqual(checked, 5)
+        for path in notInTheIsland.keys {
+            XCTAssertNoThrow(try source(path), path)
+        }
+    }
+
+    /// The filter row above the grid keeps the swipe: the protection sits on
+    /// the grid, not on the whole Clipboard tab.
+    func testTheClipboardTabItselfLeavesTheSwipeOn() throws {
+        let text = try source("DynamicIsland/components/Clipboard/BufferTabView.swift")
+        XCTAssertFalse(text.contains("setScrollGestureSuppression("))
+    }
+
+    func testTheScreenshotGridTurnsItOffWhileHoveredAndGivesItBack() throws {
+        let text = try source("DynamicIsland/components/Screenshots/ScreenshotBatchPanel.swift")
+        XCTAssertTrue(text.contains(".onHover { updateSuppression(for: $0) }"))
+        XCTAssertTrue(text.contains("vm.setScrollGestureSuppression(hovering, token: suppressionToken)"))
+        let disappear = try XCTUnwrap(text.range(of: ".onDisappear {"))
+        XCTAssertTrue(text[disappear.upperBound...].prefix(200).contains("updateSuppression(for: false)"))
+    }
+
+    func testTheUsageListTurnsItOffWhileHoveredAndGivesItBack() throws {
+        let text = try source("DynamicIsland/components/Notch/NotchLLMUsageView.swift")
+        XCTAssertTrue(text.contains(".onHover { updateSuppression(for: $0) }"))
+        XCTAssertTrue(text.contains(".onDisappear { updateSuppression(for: false) }"))
+        XCTAssertTrue(text.contains("vm.setScrollGestureSuppression(hovering, token: suppressionToken)"))
+    }
+
+    /// The suppression is what the close swipe checks.
+    func testTheCloseSwipeHonoursTheSuppression() throws {
+        let text = try source("DynamicIsland/ContentView.swift")
+        let close = try XCTUnwrap(text.range(of: "private func handleCloseScrollGesture("))
+        XCTAssertTrue(text[close.upperBound...].prefix(200).contains("!vm.isScrollGestureActive"))
+    }
+}
