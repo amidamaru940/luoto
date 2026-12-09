@@ -90943,6 +90943,16 @@
           }
         }
       }
+    },
+    "Clear selection (Esc)" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снять выбор (Esc)"
+          }
+        }
+      }
     }
   },
   "version" : "1.2"

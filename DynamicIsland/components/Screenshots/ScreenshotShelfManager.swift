@@ -167,6 +167,7 @@ final class ScreenshotShelfManager: ObservableObject {
         // Already running since launch, as a rule; once only.
         startClipboardCollecting()
         store.pruneMissingFiles()
+        pruneSelection()
         Defaults.publisher(.enableScreenshotShelf)
             .sink { [weak self] change in self?.setWatching(change.newValue) }
             .store(in: &cancellables)
@@ -225,6 +226,14 @@ final class ScreenshotShelfManager: ObservableObject {
     /// are gone; saved screenshots are not looked at.
     private func pruneGoneClipboardShots() {
         store.pruneMissingFiles(only: { TemporaryClipboardShots.holds(path: $0) })
+        pruneSelection()
+    }
+
+    /// Screenshots whose files are gone leave the selection too: «1 selected»
+    /// with nothing lit, and an Esc spent on it, otherwise.
+    func pruneSelection() {
+        let kept = selection.intersection(store.allItems.map(\.id))
+        if kept != selection { selection = kept }
     }
 
     /// The Clipboard tab opened, or the person is back: drop screenshots
@@ -284,6 +293,7 @@ final class ScreenshotShelfManager: ObservableObject {
             return
         }
         store.pruneMissingFiles()
+        pruneSelection()
         guard Defaults[.enableScreenshotShelf] else { return }
         if ScreenshotLocation.current() != folder || !canReadFolder {
             setWatching(true)
@@ -414,6 +424,10 @@ final class ScreenshotShelfManager: ObservableObject {
         let shown = ScreenshotBatchPanel.visibleBatches(store.batches, onlyClipboardShots: !canReadFolder)
         return Set(shown.flatMap(\.items).map(\.id))
     }
+
+    /// The selected screenshots the person can see: the number on the
+    /// Clipboard tab's «3 selected».
+    var shownSelectedCount: Int { selection.intersection(shownItemIDs).count }
 
     /// The Buffer's trash: the shown screenshots leave «Clipboard» at once, and
     /// stay restorable until `finishTakeOut`.

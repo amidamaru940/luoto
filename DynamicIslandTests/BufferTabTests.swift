@@ -89,6 +89,116 @@ final class BufferTabTests: XCTestCase {
         XCTAssertEqual(manager.pasteURLs(for: batch), [urls[1]])
     }
 
+    // MARK: Letting go of a forgotten selection
+
+    /// One screenshot picked somewhere in a long list stayed picked; the
+    /// chip in the filter row lets go of it without finding it (08.12.2026).
+    func testTheSelectionChipShowsWhereScreenshotsShowWhileAnyIsSelected() {
+        for segment in BufferSegment.allCases {
+            for count in [0, 1, 30] {
+                for searching in [false, true] {
+                    for hiding in [false, true] {
+                        let shown = BufferSelectionChip.isShown(selectedCount: count, segment: segment, searching: searching, hidingContent: hiding)
+                        let expected = count > 0 && !searching && !hiding && (segment == .all || segment == .screenshots)
+                        XCTAssertEqual(shown, expected, "\(segment) \(count) searching \(searching) hiding \(hiding)")
+                    }
+                }
+            }
+        }
+        XCTAssertFalse(BufferSelectionChip.isShown(selectedCount: 3, segment: nil, searching: false, hidingContent: false))
+    }
+
+    func testTheChipTakesTheThumbnailSizePlaceInShotsOnly() {
+        XCTAssertTrue(BufferSelectionChip.showsSizeSteps(segment: .screenshots, chipShown: false))
+        XCTAssertFalse(BufferSelectionChip.showsSizeSteps(segment: .screenshots, chipShown: true))
+        for segment in [BufferSegment.all, .text, .links, .files] {
+            XCTAssertFalse(BufferSelectionChip.showsSizeSteps(segment: segment, chipShown: false), "\(segment)")
+        }
+        XCTAssertFalse(BufferSelectionChip.showsSizeSteps(segment: nil, chipShown: false))
+    }
+
+    func testTheChipSaysHowManyAndHowToLetGo() throws {
+        XCTAssertEqual(BufferSelectionChip.title(selectedCount: 1), "1 selected")
+        XCTAssertEqual(BufferSelectionChip.title(selectedCount: 30), "30 selected")
+        XCTAssertEqual(BufferSelectionChip.help, "Clear selection (Esc)")
+        // And in Russian, from the catalog.
+        let catalog = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("DynamicIsland/Localizable.xcstrings"))) as? [String: Any]
+        let strings = try XCTUnwrap(catalog?["strings"] as? [String: Any])
+        func russian(_ key: String) -> String? {
+            let entry = strings[key] as? [String: Any]
+            let ru = (entry?["localizations"] as? [String: Any])?["ru"] as? [String: Any]
+            return (ru?["stringUnit"] as? [String: Any])?["value"] as? String
+        }
+        XCTAssertEqual(russian("%lld selected"), "Выбрано: %lld")
+        XCTAssertEqual(russian("Clear selection (Esc)"), "Снять выбор (Esc)")
+    }
+
+    /// A screenshot whose file is gone leaves the selection: the chip would
+    /// say «1 selected» with nothing lit.
+    func testAGoneScreenshotLeavesTheSelection() throws {
+        let (manager, urls, folder) = try makeManager()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let batch = try XCTUnwrap(manager.store.batches.first)
+        let middle = try XCTUnwrap(batch.items.first { $0.url == urls[1] })
+        manager.click(middle, extend: false)
+        XCTAssertEqual(manager.shownSelectedCount, 1)
+        try FileManager.default.removeItem(at: urls[1])
+        manager.store.pruneMissingFiles()
+        XCTAssertEqual(manager.shownSelectedCount, 0, "not shown, not counted")
+        manager.pruneSelection()
+        XCTAssertTrue(manager.selection.isEmpty)
+    }
+
+    /// Every place that drops gone files from the batches drops them from
+    /// the selection too.
+    func testEveryPruneOfGoneFilesPrunesTheSelection() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("DynamicIsland/components/Screenshots/ScreenshotShelfManager.swift"), encoding: .utf8)
+        let prunes = source.components(separatedBy: "store.pruneMissingFiles(").dropFirst()
+        XCTAssertGreaterThanOrEqual(prunes.count, 3)
+        for after in prunes {
+            let nextLines = after.split(separator: "\n", maxSplits: 2).prefix(2).joined(separator: "\n")
+            XCTAssertTrue(nextLines.contains("pruneSelection()"), String(nextLines))
+        }
+    }
+
+    /// Letting go gives «Paste» the whole batch back.
+    func testLettingGoGivesPasteTheWholeBatchBack() throws {
+        let (manager, urls, folder) = try makeManager()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let batch = try XCTUnwrap(manager.store.batches.first)
+        let middle = try XCTUnwrap(batch.items.first { $0.url == urls[1] })
+        manager.click(middle, extend: false)
+        XCTAssertEqual(manager.pasteURLs(for: batch), [urls[1]])
+        manager.clearSelection()
+        XCTAssertTrue(manager.selection.isEmpty)
+        XCTAssertEqual(manager.pasteURLs(for: batch), urls)
+    }
+
+    /// The chip is in the filter row, and «Shots» keeps its own buttons
+    /// (no pinned toggle or search) while the chip shows.
+    func testTheFilterRowShowsTheChip() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("DynamicIsland/components/Clipboard/BufferTabView.swift"), encoding: .utf8)
+        let row = try XCTUnwrap(source.range(of: "private var filterRow: some View"))
+        let end = try XCTUnwrap(source.range(of: "static let glyph = ", range: row.upperBound..<source.endIndex))
+        let body = source[row.upperBound..<end.lowerBound]
+        XCTAssertTrue(body.contains("if chipShown {"))
+        XCTAssertTrue(body.contains("selectionChip"))
+        let shots = try XCTUnwrap(body.range(of: "if segment == .screenshots {"))
+        let other = try XCTUnwrap(body.range(of: "} else if clipboardOn {"))
+        XCTAssertTrue(shots.upperBound < other.lowerBound)
+        XCTAssertTrue(body[shots.upperBound..<other.lowerBound].contains("BufferSelectionChip.showsSizeSteps("))
+        XCTAssertFalse(body[shots.upperBound..<other.lowerBound].contains("pinnedToggle"))
+        // The chip's own click lets go of everything.
+        let chip = try XCTUnwrap(source.range(of: "private var selectionChip: some View"))
+        XCTAssertTrue(source[chip.upperBound...].prefix(400).contains("screenshots.clearSelection()"))
+    }
+
     func testPastingABatchCopiesItAsOurOwnAndPressesCommandV() async throws {
         let (manager, urls, folder) = try makeManager()
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -126,6 +126,29 @@ enum BufferLayout {
     }
 }
 
+/// «3 selected ✕» in the filter row: one screenshot picked somewhere in a
+/// long list stayed picked, and finding it again meant scrolling through
+/// every batch (08.12.2026). It shows wherever screenshots show while any is
+/// selected, and one click lets go of all of them.
+enum BufferSelectionChip {
+    static func isShown(selectedCount: Int, segment: BufferSegment?, searching: Bool, hidingContent: Bool) -> Bool {
+        guard selectedCount > 0, !searching, !hidingContent else { return false }
+        return segment?.showsScreenshots == true
+    }
+
+    /// In «Shots» the chip takes the thumbnail size's place while it shows:
+    /// the row has no room for both.
+    static func showsSizeSteps(segment: BufferSegment?, chipShown: Bool) -> Bool {
+        segment == .screenshots && !chipShown
+    }
+
+    static func title(selectedCount: Int) -> String {
+        String(localized: "\(selectedCount) selected")
+    }
+
+    static var help: String { String(localized: "Clear selection (Esc)") }
+}
+
 /// How tall the open island is on the Clipboard tab: as tall as what it
 /// shows. It always opened at the full grid height, so an empty clipboard was
 /// a large black square around one line. Between the compact Now height and

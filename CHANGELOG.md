@@ -5,6 +5,14 @@ All notable changes to Luoto are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). For the history
 before the fork, see [Atoll's changelog](https://github.com/Ebullioscopic/Atoll/blob/dev/CHANGELOG.md).
 
+## [1.3.11] — 2026-12-08
+
+### Added
+- **"N selected ✕" in the Clipboard tab.** While any screenshot is selected, the filter row shows how many, in All and Shots. One click lets go of all of them, so a screenshot picked somewhere in a long list no longer has to be found again. In Shots it stands in for the thumbnail size while it shows. Esc still does the same.
+
+### Fixed
+- A selected screenshot whose file was deleted no longer stays selected: before, Esc could be spent on a selection nobody could see.
+
 ## [1.3.10] — 2026-12-08
 
 ### Fixed

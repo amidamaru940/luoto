@@ -39,6 +39,7 @@ struct BufferTabView: View {
     @Default(.clipboardHistoryPaused) private var paused
     @Default(.screenshotThumbnailSize) private var thumbnailWidth
     @State private var typesShown = false
+    @State private var selectionChipHovered = false
     @State private var typesToken = UUID()
     @State private var trashToken = UUID()
     @State private var folderToken = UUID()
@@ -212,19 +213,25 @@ struct BufferTabView: View {
                 ) { choose($0) }
                 Spacer(minLength: 8)
             }
+            if chipShown {
+                selectionChip
+                    .padding(.trailing, segment == .screenshots ? 4 : 0)
+            }
             if segment == .screenshots {
-                Image(systemName: "photo")
-                    .font(.system(size: 11))
-                    .foregroundStyle(DSE.Palette.tertiary(contrast))
-                    .accessibilityHidden(true)
-                StepLine(
-                    steps: ScreenshotGridLayout.sizeSteps.count,
-                    selected: ScreenshotGridLayout.sizeStep(for: thumbnailWidth),
-                    label: String(localized: "Thumbnail size")
-                ) { step in
-                    thumbnailWidth = ScreenshotGridLayout.sizeSteps[step]
+                if BufferSelectionChip.showsSizeSteps(segment: segment, chipShown: chipShown) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 11))
+                        .foregroundStyle(DSE.Palette.tertiary(contrast))
+                        .accessibilityHidden(true)
+                    StepLine(
+                        steps: ScreenshotGridLayout.sizeSteps.count,
+                        selected: ScreenshotGridLayout.sizeStep(for: thumbnailWidth),
+                        label: String(localized: "Thumbnail size")
+                    ) { step in
+                        thumbnailWidth = ScreenshotGridLayout.sizeSteps[step]
+                    }
+                    .padding(.trailing, 4)
                 }
-                .padding(.trailing, 4)
             } else if clipboardOn {
                 pinnedToggle
                 if !searching {
@@ -253,6 +260,9 @@ struct BufferTabView: View {
             }
         }
         .frame(height: Self.glyphBox)
+        // A click on a screenshot, Esc or the chip itself: it comes and goes
+        // the same way, with the size steps it stands in for.
+        .animation(DS.hover, value: chipShown)
         // «Shots» has no search: the field closes when the filter moves there.
         .onChange(of: segment) { _, now in
             if now == .screenshots && searching { closeSearch() }
@@ -261,6 +271,47 @@ struct BufferTabView: View {
 
     static let glyph = Font.system(size: 12, weight: .medium)
     static let glyphBox: CGFloat = 22
+
+    private var chipShown: Bool {
+        BufferSelectionChip.isShown(
+            selectedCount: screenshots.shownSelectedCount,
+            segment: segment,
+            searching: searching,
+            hidingContent: presentation.isHidingContent
+        )
+    }
+
+    /// «3 selected ✕»: lets go of every selected screenshot, in every batch.
+    private var selectionChip: some View {
+        let count = screenshots.shownSelectedCount
+        return Button {
+            // It goes from under the pointer, which then says nothing more.
+            selectionChipHovered = false
+            screenshots.clearSelection()
+        } label: {
+            HStack(spacing: 4) {
+                Text(BufferSelectionChip.title(selectedCount: count))
+                    .eText(.body)
+                    .monospacedDigit()
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(selectionChipHovered ? DSE.Palette.text : DSE.Palette.secondary(contrast))
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .frame(height: Self.glyphBox)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressDimStyle())
+        .fixedSize()
+        .onHover { hovering in withAnimation(DS.hover) { selectionChipHovered = hovering } }
+        .onDisappear { selectionChipHovered = false }
+        .help(BufferSelectionChip.help)
+        .accessibilityLabel(Text(BufferSelectionChip.title(selectedCount: count)))
+        .accessibilityHint(Text(BufferSelectionChip.help))
+        .transition(.opacity)
+    }
 
     /// The pin with the number of pinned entries: a click shows or folds
     /// them over «Recent items»; white while they show. Not there while nothing
